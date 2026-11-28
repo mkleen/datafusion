@@ -9,10 +9,10 @@ use crate::fuzz_cases::join_fuzz::JoinTestType::{HjSmj, NljHj};
 
 use arrow::array::{
     Array, ArrayRef, AsArray, BinaryArray, BooleanArray, Float64Array, Int32Array,
-    StringArray, StringViewArray, UInt32Array,
+    ListArray, StringArray, StringViewArray, UInt32Array,
 };
 use arrow::compute::{SortOptions, cast, take_record_batch};
-use arrow::datatypes::{DataType, Schema};
+use arrow::datatypes::{DataType, Float64Type, Schema};
 use arrow::record_batch::RecordBatch;
 use arrow::util::pretty::pretty_format_batches;
 use datafusion::common::JoinSide;
@@ -1632,7 +1632,7 @@ fn make_staggered_batches_binary(
 /// arrow's `cmp` kernels and its `min`/`max` accumulators must agree on for
 /// `PiecewiseMergeJoinExec`'s buffered-side reduction to be sound (see `right_existence_join`'s
 /// module doc).
-trait PwmjFuzzKey: Copy + 'static {
+trait PwmjFuzzKey: Clone + 'static {
     fn data_type() -> DataType;
     fn to_array(values: &[Option<Self>]) -> ArrayRef;
     /// Draws a value for the narrow `[0, key_range)` range the rest of the test relies on to
@@ -1674,6 +1674,33 @@ impl PwmjFuzzKey for f64 {
             1 => f64::NAN,
             _ => f64::from(rng.random_range(0..key_range)),
         }
+    }
+}
+
+/// A list of `f64`. Sorting orders `-0.0` before `0.0`, but comparisons treat them as equal
+/// and move on to the next element, so the two orders disagree once an element follows a
+/// zero (<https://github.com/apache/datafusion/issues/26115>).
+#[derive(Clone, Debug)]
+struct F64List(Vec<Option<f64>>);
+
+impl PwmjFuzzKey for F64List {
+    fn data_type() -> DataType {
+        DataType::new_list(DataType::Float64, true)
+    }
+
+    fn to_array(values: &[Option<Self>]) -> ArrayRef {
+        Arc::new(ListArray::from_iter_primitive::<Float64Type, _, _>(
+            values.iter().map(|v| v.as_ref().map(|l| l.0.clone())),
+        ))
+    }
+
+    fn gen_value(key_range: i32, rng: &mut StdRng) -> Self {
+        let len = rng.random_range(0..3);
+        F64List(
+            (0..len)
+                .map(|_| (!rng.random_bool(0.1)).then(|| f64::gen_value(key_range, rng)))
+                .collect(),
+        )
     }
 }
 
@@ -1751,7 +1778,7 @@ fn pwmj_parts_exec<K: PwmjFuzzKey>(
     let mut part_rows: Vec<(Vec<i32>, Vec<Option<K>>)> = vec![Default::default(); nparts];
     for (row, (&id, key)) in ids.iter().zip(keys.iter()).enumerate() {
         part_rows[row % nparts].0.push(id);
-        part_rows[row % nparts].1.push(*key);
+        part_rows[row % nparts].1.push(key.clone());
     }
     let partitions: Vec<Vec<RecordBatch>> = part_rows
         .iter()
@@ -1766,7 +1793,9 @@ fn pwmj_parts_exec<K: PwmjFuzzKey>(
             None => ids
                 .iter()
                 .zip(keys)
-                .map(|(&id, key)| pwmj_kv_batch(&[id], &[*key], payload))
+                .map(|(&id, key)| {
+                    pwmj_kv_batch(&[id], std::slice::from_ref(key), payload)
+                })
                 .collect(),
         })
         .collect();
@@ -2002,6 +2031,17 @@ async fn fuzz_pwmj_matches_nested_loop() {
         run_pwmj_fuzz::<i32>(&task_ctx, &payload).await;
         run_pwmj_fuzz::<f64>(&task_ctx, &payload).await;
     }
+}
+
+/// [`fuzz_pwmj_matches_nested_loop`] over list keys that hold `-0.0`.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "https://github.com/apache/datafusion/issues/26115"]
+async fn fuzz_pwmj_matches_nested_loop_float_list_keys() {
+    let task_ctx = Arc::new(
+        TaskContext::default()
+            .with_session_config(SessionConfig::new().with_batch_size(3)),
+    );
+    run_pwmj_fuzz::<F64List>(&task_ctx, &DataType::Utf8).await;
 }
 
 async fn run_pwmj_fuzz<K: PwmjFuzzKey + std::fmt::Debug>(
