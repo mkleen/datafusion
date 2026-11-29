@@ -152,6 +152,10 @@ pub const QUERIES: &[Query] = &[
     .ordered()
     .fails(FLOAT_SEMANTICS),
     query("min_max_k", "SELECT min(k), max(k) FROM {t}").fails(FLOAT_SEMANTICS),
+    query(
+        "group_by_sorted_a_g",
+        "SELECT a, g, count(*) FROM (SELECT * FROM {t} ORDER BY a LIMIT 1000) s GROUP BY a, g",
+    ),
     // Join
     query("join_a", "SELECT count(*) FROM {t} x JOIN {t} y ON x.a = y.a"),
     query("join_a32", "SELECT count(*) FROM {t} x JOIN {t} y ON x.a32 = y.a32"),
