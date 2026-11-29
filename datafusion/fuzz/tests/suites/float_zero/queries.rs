@@ -75,14 +75,7 @@ fn always(_: &Setting) -> bool {
     true
 }
 
-/// A sort-merge join is only used when the data is split up.
-fn sort_merge_join(setting: &Setting) -> bool {
-    !setting.prefer_hash_join && setting.target_partitions > 1
-}
-
 const FLOAT_SEMANTICS: &str = "https://github.com/apache/datafusion/issues/26138";
-const WINDOW: &str = "https://github.com/apache/datafusion/issues/25766";
-const SORT_MERGE_JOIN: &str = "https://github.com/apache/datafusion/issues/26115";
 
 /// Rules for adding a query:
 ///
@@ -97,35 +90,36 @@ const SORT_MERGE_JOIN: &str = "https://github.com/apache/datafusion/issues/26115
 ///   type, and the query would no longer test that column's own type.
 pub const QUERIES: &[Query] = &[
     // Sort
-    query("order_by_a_b", "SELECT a, b FROM {t} ORDER BY a, b")
-        .ordered()
-        .fails(FLOAT_SEMANTICS),
-    query("order_by_a_b_limit", "SELECT a, b FROM {t} ORDER BY a, b LIMIT 1")
-        .ordered()
-        .fails(FLOAT_SEMANTICS),
-    query("order_by_k", "SELECT id FROM {t} ORDER BY k, id")
-        .ordered()
-        .fails(FLOAT_SEMANTICS),
-    query("order_by_a32_b", "SELECT a32, b FROM {t} ORDER BY a32, b")
-        .ordered()
-        .fails(FLOAT_SEMANTICS),
-    query("order_by_a16_b", "SELECT a16, b FROM {t} ORDER BY a16, b")
-        .ordered()
-        .fails(FLOAT_SEMANTICS),
+    query("order_by_a", "SELECT a FROM {t} ORDER BY a").ordered(),
+    query("order_by_a_b", "SELECT a, b FROM {t} ORDER BY a, b").ordered(),
+    query(
+        "order_by_a_b_limit",
+        "SELECT a, b FROM {t} ORDER BY a, b LIMIT 1",
+    )
+    .ordered(),
+    query(
+        "order_by_a_b_limit_3",
+        "SELECT a, b FROM {t} ORDER BY a, b LIMIT 3",
+    )
+    .ordered(),
+    query("order_by_k", "SELECT id FROM {t} ORDER BY k, id").ordered(),
+    query("order_by_a32_b", "SELECT a32, b FROM {t} ORDER BY a32, b").ordered(),
+    query("order_by_a16_b", "SELECT a16, b FROM {t} ORDER BY a16, b").ordered(),
     // Window
-    query("rank", "SELECT id, rank() OVER (ORDER BY a) FROM {t}").fails(WINDOW),
+    query("rank", "SELECT id, rank() OVER (ORDER BY a) FROM {t}"),
     query(
         "range_frame",
         "SELECT id, sum(b) OVER (ORDER BY a RANGE BETWEEN CURRENT ROW AND CURRENT ROW) FROM {t}",
-    )
-    .fails(WINDOW),
+    ),
     query(
         "row_number_partition",
         "SELECT id, row_number() OVER (PARTITION BY a ORDER BY id) FROM {t}",
+    ),
+    query(
+        "first_value",
+        "SELECT first_value(b ORDER BY a, b) FROM {t}",
     )
-    .fails(WINDOW),
-    query("first_value", "SELECT first_value(b ORDER BY a, b) FROM {t}")
-        .fails(FLOAT_SEMANTICS),
+    .fails(FLOAT_SEMANTICS),
     query(
         "count_distinct_window",
         "SELECT DISTINCT count(DISTINCT a) OVER () FROM {t}",
@@ -135,10 +129,16 @@ pub const QUERIES: &[Query] = &[
     query("group_by_a", "SELECT count(*) FROM {t} GROUP BY a"),
     query("count_distinct", "SELECT count(DISTINCT a) FROM {t}"),
     query("group_by_a32", "SELECT count(*) FROM {t} GROUP BY a32"),
-    query("group_by_a32_g", "SELECT g, count(*) FROM {t} GROUP BY a32, g"),
+    query(
+        "group_by_a32_g",
+        "SELECT g, count(*) FROM {t} GROUP BY a32, g",
+    ),
     query("count_distinct_a32", "SELECT count(DISTINCT a32) FROM {t}"),
     query("group_by_a16", "SELECT count(*) FROM {t} GROUP BY a16"),
-    query("group_by_a16_g", "SELECT g, count(*) FROM {t} GROUP BY a16, g"),
+    query(
+        "group_by_a16_g",
+        "SELECT g, count(*) FROM {t} GROUP BY a16, g",
+    ),
     query("count_distinct_a16", "SELECT count(DISTINCT a16) FROM {t}"),
     query(
         "count_distinct_two",
@@ -157,26 +157,34 @@ pub const QUERIES: &[Query] = &[
         "SELECT a, g, count(*) FROM (SELECT * FROM {t} ORDER BY a LIMIT 1000) s GROUP BY a, g",
     ),
     // Join
-    query("join_a", "SELECT count(*) FROM {t} x JOIN {t} y ON x.a = y.a"),
-    query("join_a32", "SELECT count(*) FROM {t} x JOIN {t} y ON x.a32 = y.a32"),
-    query("join_a16", "SELECT count(*) FROM {t} x JOIN {t} y ON x.a16 = y.a16"),
-    query("join_k", "SELECT count(*) FROM {t} x JOIN {t} y ON x.k = y.k")
-        .fails_when(sort_merge_join, SORT_MERGE_JOIN),
+    query(
+        "join_a",
+        "SELECT count(*) FROM {t} x JOIN {t} y ON x.a = y.a",
+    ),
+    query(
+        "join_a32",
+        "SELECT count(*) FROM {t} x JOIN {t} y ON x.a32 = y.a32",
+    ),
+    query(
+        "join_a16",
+        "SELECT count(*) FROM {t} x JOIN {t} y ON x.a16 = y.a16",
+    ),
+    query(
+        "join_k",
+        "SELECT count(*) FROM {t} x JOIN {t} y ON x.k = y.k",
+    ),
     query(
         "join_a_b",
         "SELECT x.id, y.id FROM {t} x JOIN {t} y ON x.a = y.a AND x.b = y.b",
-    )
-    .fails_when(sort_merge_join, SORT_MERGE_JOIN),
+    ),
     query(
         "join_a32_b",
         "SELECT x.id, y.id FROM {t} x JOIN {t} y ON x.a32 = y.a32 AND x.b = y.b",
-    )
-    .fails_when(sort_merge_join, SORT_MERGE_JOIN),
+    ),
     query(
         "join_a16_b",
         "SELECT x.id, y.id FROM {t} x JOIN {t} y ON x.a16 = y.a16 AND x.b = y.b",
-    )
-    .fails_when(sort_merge_join, SORT_MERGE_JOIN),
+    ),
     query(
         "join_b_k",
         "SELECT x.id, y.id FROM {t} x JOIN {t} y ON x.b = y.b AND x.k = y.k",
@@ -185,30 +193,25 @@ pub const QUERIES: &[Query] = &[
         "join_struct",
         "SELECT x.id, y.id FROM {t} x JOIN {t} y \
          ON named_struct('f', x.a, 'i', x.b) = named_struct('f', y.a, 'i', y.b)",
-    )
-    .fails_when(sort_merge_join, SORT_MERGE_JOIN),
+    ),
     query(
         "left_join_k",
         "SELECT x.id, y.id FROM {t} x LEFT JOIN {t} y ON x.k = y.k",
-    )
-    .fails_when(sort_merge_join, SORT_MERGE_JOIN),
+    ),
     query(
         "full_join_k",
         "SELECT x.id, y.id FROM {t} x FULL JOIN {t} y ON x.k = y.k",
-    )
-    .fails_when(sort_merge_join, SORT_MERGE_JOIN),
+    ),
     query(
         "semi_join_k",
         "SELECT id FROM {t} x WHERE EXISTS \
          (SELECT 1 FROM {t} y WHERE x.k = y.k AND x.id <> y.id)",
-    )
-    .fails_when(sort_merge_join, SORT_MERGE_JOIN),
+    ),
     query(
         "anti_join_k",
         "SELECT id FROM {t} x WHERE NOT EXISTS \
          (SELECT 1 FROM {t} y WHERE x.k = y.k AND x.id <> y.id)",
-    )
-    .fails_when(sort_merge_join, SORT_MERGE_JOIN),
+    ),
     // Expression
     query("in_list", "SELECT id, a IN ({z}, 1.0) FROM {t}"),
     query(
@@ -262,10 +265,16 @@ pub const QUERIES: &[Query] = &[
     )
     .fails(FLOAT_SEMANTICS),
     query("array_has_k", "SELECT id, array_has(k, {z}) FROM {t}").fails(FLOAT_SEMANTICS),
-    query("array_position", "SELECT id, array_position(k, {z}) FROM {t}")
-        .fails(FLOAT_SEMANTICS),
-    query("array_replace", "SELECT id, array_replace(k, {z}, 9.0) FROM {t}")
-        .fails(FLOAT_SEMANTICS),
+    query(
+        "array_position",
+        "SELECT id, array_position(k, {z}) FROM {t}",
+    )
+    .fails(FLOAT_SEMANTICS),
+    query(
+        "array_replace",
+        "SELECT id, array_replace(k, {z}, 9.0) FROM {t}",
+    )
+    .fails(FLOAT_SEMANTICS),
     query("array_remove", "SELECT id, array_remove(k, {z}) FROM {t}")
         .fails(FLOAT_SEMANTICS),
 ];

@@ -85,7 +85,7 @@ use arrow::array::{
 use arrow::compute::{BatchCoalescer, take};
 use arrow_ord::ord::make_comparator;
 use arrow_schema::{SchemaRef, SortOptions};
-use datafusion_common::{NullEquality, Result, internal_err};
+use datafusion_common::{NullEquality, Result, float_semantics, internal_err};
 use datafusion_execution::{RecordBatchStream, SendableRecordBatchStream};
 use datafusion_expr::{JoinType, Operator};
 use datafusion_functions_aggregate_common::min_max::{max_batch, min_batch};
@@ -445,13 +445,15 @@ impl ExistencePWMJStream {
 /// row is null only when every key in the batch is (or the batch is empty), which marks
 /// nothing.
 ///
-/// Ordered the same way as [`JoinKeyComparator`]: both use IEEE 754 totalOrder for floats,
-/// and the comparator normalizes `-0.0` on either side of it.
+/// Ordered the same way as [`JoinKeyComparator`], with `-0.0` as `0.0`. For flat keys it
+/// does not matter which zero the min/max kernels pick, since the comparator ties them.
 ///
 /// Nested keys use Arrow's comparator, so inner NULLs have the same ordering as
 /// sorting and range comparisons. Other keys use the typed min/max kernels.
 pub(super) fn extreme_key(values: &ArrayRef, descending: bool) -> Result<ArrayRef> {
     if values.data_type().is_nested() {
+        // `-0.0` must rank as `0.0`, like the comparator sees it.
+        let values = &float_semantics::normalize(Arc::clone(values));
         // Reverse both value and inner-NULL ordering for max, matching SQL's
         // ascending NULLS FIRST nested comparison order.
         let cmp = make_comparator(

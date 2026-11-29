@@ -23,7 +23,7 @@ use super::metrics::{
 };
 use crate::{SendableRecordBatchStream, stream::RecordBatchStreamAdapter};
 
-use arrow::array::{ArrayRef, RecordBatch, UInt32Array, UInt64Array};
+use arrow::array::{RecordBatch, UInt32Array, UInt64Array};
 use arrow::datatypes::{FieldRef, Schema, SchemaRef};
 use datafusion_common::utils::memory::RecordBatchMemoryTracker;
 use datafusion_common::{
@@ -38,6 +38,7 @@ use datafusion_physical_expr::{
     expressions::{BinaryExpr, DynamicFilterPhysicalExpr, is_not_null, is_null, lit},
 };
 use datafusion_physical_expr_common::sort_expr::{LexOrdering, PhysicalSortExpr};
+use datafusion_physical_expr_common::utils::evaluate_sort_keys;
 use parking_lot::RwLock;
 
 /// TopK
@@ -423,14 +424,8 @@ impl TopK {
         }
 
         // Sort keys are only needed once some row passes the threshold
-        let mut sort_keys: Vec<ArrayRef> = self
-            .expr
-            .iter()
-            .map(|expr| {
-                let value = expr.expr.evaluate(&batch)?;
-                value.into_array(num_rows)
-            })
-            .collect::<Result<Vec<_>>>()?;
+        let mut sort_keys =
+            evaluate_sort_keys(self.expr.iter().map(|e| &e.expr), &batch)?;
 
         // only update the keys / rows if the filter does not match all rows
         if filter.null_count() > 0 || filter.has_false() {
@@ -822,11 +817,8 @@ impl TopK {
         scratch: &mut Rows,
     ) -> Result<()> {
         let row = batch.slice(row_idx, 1);
-        let prefix_columns: Vec<ArrayRef> = self
-            .common_sort_prefix
-            .iter()
-            .map(|expr| expr.expr.evaluate(&row)?.into_array(1))
-            .collect::<Result<_>>()?;
+        let prefix_columns =
+            evaluate_sort_keys(self.common_sort_prefix.iter().map(|e| &e.expr), &row)?;
 
         prefix_converter.append(scratch, &prefix_columns)?;
         Ok(())
@@ -1896,21 +1888,12 @@ impl<S: StoreSlots> PartitionedTopKCore<S> {
     /// buffers. Both encodes are whole-batch kernels that do not care how the
     /// rows group, which is what lets the admission pass be a single row loop.
     fn encode(&mut self, batch: &RecordBatch) -> Result<()> {
-        let num_rows = batch.num_rows();
-        let pk_arrays: Vec<ArrayRef> = self
-            .partition_exprs
-            .iter()
-            .map(|e| e.evaluate(batch).and_then(|v| v.into_array(num_rows)))
-            .collect::<Result<_>>()?;
+        let pk_arrays = evaluate_sort_keys(&self.partition_exprs, batch)?;
         self.partition_scratch_rows.clear();
         self.partition_converter
             .append(&mut self.partition_scratch_rows, &pk_arrays)?;
 
-        let ob_arrays: Vec<ArrayRef> = self
-            .expr
-            .iter()
-            .map(|e| e.expr.evaluate(batch).and_then(|v| v.into_array(num_rows)))
-            .collect::<Result<_>>()?;
+        let ob_arrays = evaluate_sort_keys(self.expr.iter().map(|e| &e.expr), batch)?;
         self.scratch_rows.clear();
         self.row_converter
             .append(&mut self.scratch_rows, &ob_arrays)?;
@@ -2883,11 +2866,7 @@ impl PartitionedTopKDenseRank {
         let batch_id = batch_entry.id;
 
         // 1. Encode partition columns.
-        let pk_arrays: Vec<ArrayRef> = self
-            .partition_exprs
-            .iter()
-            .map(|e| e.evaluate(batch).and_then(|v| v.into_array(num_rows)))
-            .collect::<Result<_>>()?;
+        let pk_arrays = evaluate_sort_keys(&self.partition_exprs, batch)?;
         self.partition_scratch_rows.clear();
         self.partition_converter
             .append(&mut self.partition_scratch_rows, &pk_arrays)?;
@@ -2911,11 +2890,7 @@ impl PartitionedTopKDenseRank {
         }
 
         // 3. Evaluate ORDER BY columns and encode ONCE.
-        let ob_arrays: Vec<ArrayRef> = self
-            .expr
-            .iter()
-            .map(|e| e.expr.evaluate(batch).and_then(|v| v.into_array(num_rows)))
-            .collect::<Result<_>>()?;
+        let ob_arrays = evaluate_sort_keys(self.expr.iter().map(|e| &e.expr), batch)?;
         self.scratch_rows.clear();
         self.row_converter
             .append(&mut self.scratch_rows, &ob_arrays)?;
@@ -3209,8 +3184,8 @@ mod tests {
     use crate::metrics::MetricValue;
     use crate::spill::get_record_batch_memory_size;
     use arrow::array::{
-        AsArray, BooleanArray, Float64Array, Int32Array, Int64Array, StringArray,
-        StringDictionaryBuilder,
+        ArrayRef, AsArray, BooleanArray, Float64Array, Int32Array, Int64Array,
+        StringArray, StringDictionaryBuilder,
     };
     use arrow::datatypes::{DataType, Field, Int32Type, Int64Type, Schema, UInt64Type};
     use arrow_schema::SortOptions;

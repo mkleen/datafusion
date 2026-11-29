@@ -242,10 +242,12 @@ impl ClassicPWMJStream {
             }
             Some(Ok(batch)) => {
                 // Evaluate the streamed physical expression on the stream batch
-                let stream_values: ArrayRef = self
-                    .on_streamed
-                    .evaluate(&batch)?
-                    .into_array(batch.num_rows())?;
+                // Sort `-0.0` as `0.0`, like the scan compares it.
+                let stream_values: ArrayRef = float_semantics::normalize(
+                    self.on_streamed
+                        .evaluate(&batch)?
+                        .into_array(batch.num_rows())?,
+                );
 
                 self.join_metrics.input_batches.add(1);
                 self.join_metrics.input_rows.add(batch.num_rows());

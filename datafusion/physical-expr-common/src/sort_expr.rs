@@ -16,7 +16,7 @@ use crate::physical_expr::{PhysicalExpr, fmt_sql};
 use arrow::compute::kernels::sort::{SortColumn, SortOptions};
 use arrow::datatypes::Schema;
 use arrow::record_batch::RecordBatch;
-use datafusion_common::{HashSet, Result};
+use datafusion_common::{HashSet, Result, float_semantics};
 use datafusion_expr_common::columnar_value::ColumnarValue;
 use indexmap::IndexSet;
 /// Represents Sort operation for a column in a RecordBatch
@@ -127,13 +127,15 @@ impl PhysicalSortExpr {
 
     /// Evaluates the sort expression into a `SortColumn` that can be passed
     /// into the arrow sort kernel.
+    ///
+    /// `-0.0` sorts as `0.0`, like comparisons treat it.
     pub fn evaluate_to_sort_column(&self, batch: &RecordBatch) -> Result<SortColumn> {
         let array_to_sort = match self.expr.evaluate(batch)? {
             ColumnarValue::Array(array) => array,
             ColumnarValue::Scalar(scalar) => scalar.to_array_of_size(batch.num_rows())?,
         };
         Ok(SortColumn {
-            values: array_to_sort,
+            values: float_semantics::normalize(array_to_sort),
             options: Some(self.options),
         })
     }

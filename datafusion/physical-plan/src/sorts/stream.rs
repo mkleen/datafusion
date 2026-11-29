@@ -16,7 +16,7 @@ use arrow_ord::sort::lexsort_to_indices;
 use datafusion_common::{Result, internal_datafusion_err};
 use datafusion_execution::memory_pool::MemoryReservation;
 use datafusion_physical_expr_common::sort_expr::LexOrdering;
-use datafusion_physical_expr_common::utils::evaluate_expressions_to_arrays;
+use datafusion_physical_expr_common::utils::evaluate_sort_keys;
 use futures::stream::{Fuse, StreamExt};
 use std::iter::FusedIterator;
 use std::marker::PhantomData;
@@ -207,7 +207,7 @@ impl RowCursorStream {
         batch: &RecordBatch,
         stream_idx: usize,
     ) -> Result<RowValues> {
-        let cols = evaluate_expressions_to_arrays(&self.column_expressions, batch)?;
+        let cols = evaluate_sort_keys(&self.column_expressions, batch)?;
 
         // At this point, ownership should of this Rows should be unique
         let mut rows = self.rows.take_next(stream_idx, &self.converter)?;

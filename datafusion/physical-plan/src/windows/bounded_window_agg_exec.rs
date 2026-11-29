@@ -47,7 +47,6 @@ use datafusion_common::{
     HashMap, Result, ScalarValue, arrow_datafusion_err, exec_datafusion_err, exec_err,
 };
 use datafusion_execution::TaskContext;
-use datafusion_expr::ColumnarValue;
 use datafusion_expr::window_state::{PartitionBatchState, WindowAggState};
 use datafusion_physical_expr::window::{
     PartitionBatches, PartitionKey, PartitionWindowAggStates, WindowEvalContext,
@@ -57,6 +56,7 @@ use datafusion_physical_expr_common::physical_expr::PhysicalExpr;
 use datafusion_physical_expr_common::sort_expr::{
     OrderingRequirements, PhysicalSortExpr,
 };
+use datafusion_physical_expr_common::utils::evaluate_sort_keys;
 
 use crate::execution_plan::{CardinalityEffect, LimitBehavior, WindowLookahead};
 use crate::windows::WindowUDFExpr;
@@ -1181,16 +1181,7 @@ fn evaluate_partition_by_column_values(
     record_batch: &RecordBatch,
     window_expr: &[Arc<dyn WindowExpr>],
 ) -> Result<Vec<ArrayRef>> {
-    window_expr[0]
-        .partition_by()
-        .iter()
-        .map(|item| match item.evaluate(record_batch)? {
-            ColumnarValue::Array(array) => Ok(array),
-            ColumnarValue::Scalar(scalar) => {
-                scalar.to_array_of_size(record_batch.num_rows())
-            }
-        })
-        .collect()
+    evaluate_sort_keys(window_expr[0].partition_by(), record_batch)
 }
 
 /// Stream for the bounded window aggregation plan.

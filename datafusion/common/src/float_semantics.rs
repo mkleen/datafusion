@@ -8,8 +8,8 @@
 //! i.e. IEEE 754 totalOrder. DataFusion deviates from that in one
 //! respect: `+0.0` and `-0.0` are equal, hash the same and fall into the same
 //! group. See [`normalize_float`], [`normalize`] and
-//! [`ScalarValue::normalize`]. Ordering still follows totalOrder, so
-//! [`compare_floats`] sorts `-0.0` before `+0.0`.
+//! [`ScalarValue::normalize`]. Sorts normalize their keys too, so `-0.0`
+//! sorts as `+0.0`. [`compare_floats`] itself still uses totalOrder.
 //!
 //! Every comparison, hash or grouping boundary should be built from these
 //! helpers rather than inspecting float bits itself:
@@ -18,8 +18,11 @@
 //!   [`normalize`], [`ScalarValue::normalize`]), then compare bits or
 //!   call Arrow's `eq`, `RowConverter` or `make_comparator`. Hash
 //!   [`hash_input`].
-//! - Ordering: use [`compare_floats`], [`float_lt`] or [`float_gt`]. Sorting
-//!   does not normalize yet, so `-0.0` still sorts before `+0.0`.
+//! - Sorting, merging and splitting sorted data into runs: normalize the
+//!   keys first, the same as for equality.
+//! - Comparing two floats by hand: use [`compare_floats`], [`float_lt`] or
+//!   [`float_gt`]. These use totalOrder, so normalize first when `-0.0` and
+//!   `+0.0` must tie.
 //!
 //! [`ScalarValue::normalize`]: crate::ScalarValue::normalize
 
@@ -79,12 +82,13 @@ pub fn normalize_float<T: FloatSemantics>(v: T) -> T {
     v.normalize()
 }
 
-/// Compares two values in the order DataFusion sorts them.
+/// Compares two values in IEEE 754 totalOrder (`total_cmp`), which matches
+/// Arrow's sort kernels and row encoding.
 ///
-/// This is IEEE 754 totalOrder (`total_cmp`), which matches Arrow's sort
-/// kernels and row encoding. Note that it orders `-0.0` before `+0.0`.
-/// The grouped `MIN`/`MAX` accumulators start from the extremes of this
-/// order, so they must change together with it.
+/// It orders `-0.0` before `+0.0`. Sorts apply [`normalize`] to their keys
+/// first, so there `-0.0` sorts as `0.0`. The grouped `MIN`/`MAX`
+/// accumulators start from the extremes of this order, so they must change
+/// together with it.
 #[inline]
 pub fn compare_floats<T: FloatSemantics>(left: T, right: T) -> Ordering {
     left.compare(right)

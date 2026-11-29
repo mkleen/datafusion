@@ -18,7 +18,7 @@ use arrow::datatypes::{Field, SchemaRef};
 use arrow::row::{Row, Rows};
 use datafusion_common::stats::{NdvFallback, Precision};
 use datafusion_common::{
-    DataFusionError, Result, ScalarValue, plan_datafusion_err, plan_err,
+    DataFusionError, Result, ScalarValue, float_semantics, plan_datafusion_err, plan_err,
 };
 use datafusion_physical_expr::expressions::Column;
 use datafusion_physical_expr_common::sort_expr::{LexOrdering, PhysicalSortExpr};
@@ -253,8 +253,11 @@ impl MinMaxStatistics {
                     let schema = values.schema();
                     let idx = schema.index_of(column.name())?;
 
+                    // Compare like sorts do, with `-0.0` as `0.0`.
                     Ok(SortColumn {
-                        values: Arc::clone(values.column(idx)),
+                        values: float_semantics::normalize(Arc::clone(
+                            values.column(idx),
+                        )),
                         options: Some(sort_expr.options),
                     })
                 })
@@ -496,6 +499,37 @@ mod tests {
             Precision::Inexact(8)
         );
 
+        Ok(())
+    }
+
+    #[test]
+    fn min_max_statistics_negative_zero_overlaps_zero() -> Result<()> {
+        use arrow::array::{Float64Array, Int64Array};
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("a", DataType::Float64, true),
+            Field::new("b", DataType::Int64, true),
+        ]));
+        let sort_order: LexOrdering = [
+            PhysicalSortExpr::new_default(Arc::new(Column::new("a", 0))),
+            PhysicalSortExpr::new_default(Arc::new(Column::new("b", 1))),
+        ]
+        .into();
+        let batch = |a: Vec<f64>, b: Vec<i64>| {
+            RecordBatch::try_new(
+                Arc::clone(&schema),
+                vec![
+                    Arc::new(Float64Array::from(a)),
+                    Arc::new(Int64Array::from(b)),
+                ],
+            )
+        };
+        // f1 ends at (-0.0, 10) and f2 starts at (0.0, 0). Sorts treat both
+        // zeros as equal, so f1 ends after f2 starts.
+        let mins = batch(vec![-1.0, 0.0], vec![0, 0])?;
+        let maxes = batch(vec![-0.0, 1.0], vec![10, 5])?;
+
+        let stats = MinMaxStatistics::new(&sort_order, &schema, mins, maxes)?;
+        assert!(!stats.is_sorted());
         Ok(())
     }
 

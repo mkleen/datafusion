@@ -23,7 +23,7 @@ use arrow::datatypes::{
 };
 use arrow::record_batch::RecordBatch;
 use arrow::{downcast_dictionary_array, downcast_primitive_array};
-use datafusion_common::Result;
+use datafusion_common::{Result, float_semantics};
 use datafusion_expr_common::sort_properties::ExprProperties;
 
 /// Represents a [`PhysicalExpr`] node with associated properties (order and
@@ -389,6 +389,27 @@ pub fn evaluate_expressions_to_arrays<'a>(
     batch: &RecordBatch,
 ) -> Result<Vec<ArrayRef>> {
     evaluate_expressions_to_arrays_with_metrics(exprs, batch, None)
+}
+
+/// Like [`evaluate_expressions_to_arrays`], but `-0.0` becomes `0.0` (see
+/// [`float_semantics::normalize`]). Use it for keys that are sorted, merged
+/// or split into runs, so `-0.0` and `0.0` are treated as equal, like in
+/// comparisons and grouping.
+///
+/// # Public Only for Internal Use:
+///
+/// This is not a public API and is for internal use only; see [API policy] for details.
+///
+/// [API policy]: https://datafusion.apache.org/contributor-guide/api-health.html#internal-public-apis
+#[doc(hidden)]
+pub fn evaluate_sort_keys<'a>(
+    exprs: impl IntoIterator<Item = &'a Arc<dyn PhysicalExpr>>,
+    batch: &RecordBatch,
+) -> Result<Vec<ArrayRef>> {
+    Ok(evaluate_expressions_to_arrays(exprs, batch)?
+        .into_iter()
+        .map(float_semantics::normalize)
+        .collect())
 }
 
 /// Same as [`evaluate_expressions_to_arrays`] but records optional per-expression metrics.

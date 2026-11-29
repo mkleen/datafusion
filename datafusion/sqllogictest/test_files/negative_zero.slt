@@ -270,6 +270,104 @@ statement ok
 reset datafusion.optimizer.prefer_hash_join;
 
 #####
+## Sorting with +0.0 / -0.0
+#####
+
+# Sorts order -0.0 the same as +0.0, so a following key decides between them.
+# `1.0 / a` shows the sign of each zero.
+statement ok
+CREATE TABLE sort_zeros AS SELECT * FROM (VALUES
+  (arrow_cast(-0.0, 'Float64'), 1),
+  (arrow_cast(0.0, 'Float64'), 0),
+  (arrow_cast(-0.0, 'Float64'), 2)) t(a, b);
+
+query RI
+SELECT 1.0 / a, b FROM sort_zeros ORDER BY a, b;
+----
+Infinity 0
+-Infinity 1
+-Infinity 2
+
+# TopK follows the same order.
+query RI
+SELECT 1.0 / a, b FROM sort_zeros ORDER BY a, b LIMIT 2;
+----
+Infinity 0
+-Infinity 1
+
+statement ok
+DROP TABLE sort_zeros;
+
+#####
+## Sort-based joins with +0.0 / -0.0 in multi-column and nested keys
+#####
+
+# A float key followed by another key: the sort and the join's comparator
+# must agree that (-0.0, 5) and (0.0, 1) tie on the first key.
+statement ok
+CREATE TABLE smj_flat_a AS SELECT * FROM (VALUES
+  (arrow_cast(-0.0, 'Float64'), 5),
+  (arrow_cast(0.0, 'Float64'), 1)) t(f, i);
+
+statement ok
+CREATE TABLE smj_flat_b AS SELECT * FROM (VALUES
+  (arrow_cast(0.0, 'Float64'), 1)) t(f, i);
+
+# List keys where an element follows the zero.
+statement ok
+CREATE TABLE smj_list_a AS SELECT * FROM (VALUES
+  (1, make_array(arrow_cast(-0.0, 'Float64'), 1.0)),
+  (2, make_array(0.0, 0.0)),
+  (3, make_array(0.0, 1.0))) t(id, k);
+
+statement ok
+CREATE TABLE smj_list_b AS SELECT * FROM (VALUES
+  (10, make_array(0.0, 1.0)),
+  (11, make_array(0.0, 0.0))) t(id, k);
+
+statement ok
+set datafusion.optimizer.prefer_hash_join = false;
+
+query RIRI
+SELECT a.f, a.i, b.f, b.i FROM smj_flat_a a JOIN smj_flat_b b ON a.f = b.f AND a.i = b.i;
+----
+0 1 0 1
+
+query II rowsort
+SELECT a.id, b.id FROM smj_list_a a JOIN smj_list_b b ON a.k = b.k;
+----
+1 10
+2 11
+3 10
+
+statement ok
+reset datafusion.optimizer.prefer_hash_join;
+
+# PiecewiseMergeJoin sorts its inputs too.
+statement ok
+set datafusion.optimizer.enable_piecewise_merge_join = true;
+
+query II rowsort
+SELECT a.id, b.id FROM smj_list_a a JOIN smj_list_b b ON a.k < b.k;
+----
+2 10
+
+statement ok
+reset datafusion.optimizer.enable_piecewise_merge_join;
+
+statement ok
+DROP TABLE smj_flat_a;
+
+statement ok
+DROP TABLE smj_flat_b;
+
+statement ok
+DROP TABLE smj_list_a;
+
+statement ok
+DROP TABLE smj_list_b;
+
+#####
 ## Nested values holding +0.0 / -0.0
 #####
 

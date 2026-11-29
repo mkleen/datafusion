@@ -1677,9 +1677,9 @@ impl PwmjFuzzKey for f64 {
     }
 }
 
-/// A list of `f64`. Sorting orders `-0.0` before `0.0`, but comparisons treat them as equal
-/// and move on to the next element, so the two orders disagree once an element follows a
-/// zero (<https://github.com/apache/datafusion/issues/26115>).
+/// A list of `f64` that can hold `-0.0`. Sorting and comparing must both treat it as `0.0`,
+/// or they disagree once an element follows the zero
+/// (<https://github.com/apache/datafusion/issues/26115>).
 #[derive(Clone, Debug)]
 struct F64List(Vec<Option<f64>>);
 
@@ -2035,7 +2035,6 @@ async fn fuzz_pwmj_matches_nested_loop() {
 
 /// [`fuzz_pwmj_matches_nested_loop`] over list keys that hold `-0.0`.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "https://github.com/apache/datafusion/issues/26115"]
 async fn fuzz_pwmj_matches_nested_loop_float_list_keys() {
     let task_ctx = Arc::new(
         TaskContext::default()
